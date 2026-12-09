@@ -25,6 +25,8 @@ missing price **[F08-R07]**
 > `DAY_AHEAD_PRICES_MISSING` is raised for today, and for tomorrow from 15:00 Amsterdam, and closes by itself when the day is
 > stored, when the day leaves the stored window, or once the day is past (the gap then shows as a missing day on the status read). (6) A price change leads to the recalculation of the saved costs and positions of that day. Everything below that
 > says "a stored day is never asked for again" is superseded by this paragraph.
+>
+> ⚠ **Amended 2026-12-09 by [DEC-229]:** an open `DAY_AHEAD_PRICES_MISSING` alert is now also mailed, once when raised and once when resolved, to the operators with *Price data alerts* on (it was shown on the Data & feeds screen only). The alert rules above are unchanged.
 
 ## 1. The request
 

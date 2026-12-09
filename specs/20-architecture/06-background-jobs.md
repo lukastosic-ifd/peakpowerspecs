@@ -41,6 +41,7 @@ the same change.
 | EDSN master-data confirmation **[DEC-213]** | Same daily run, after the switch and move out | Next run; looks back 30 days, first 3 pages per connection | With the switch |
 | Settlement statements **[DEC-222]** | 1 h, and once at start; generates on working day 5 | Next tick | `SETTLEMENT_STATEMENTS_ENABLED` |
 | Scheduled company deletion **[DEC-216]** | 5 min | Next tick | Always on |
+| Price data alerts and their mail **[DEC-229]** | 5 min | Next tick. The check raises or resolves `DAY_AHEAD_PRICES_MISSING`, `FORWARD_PRICES_MISSING`, `FORWARD_PRICES_LOW_LIQUIDITY` and `FORWARD_SETTLEMENT_MISSING` (forward kinds only on an EEX trading day while EEX is open, 45 min after the open; the settlement from 20:00; not raised again within 2 h of a resolve); the mail then sends one Dutch-and-English digest per operator with *Price data alerts* on, and one *resolved* digest. A row is claimed on `mailed_at` / `recovery_mailed_at` first, so a failed send is not retried and two Workers never double-send; with no recipient rows are claimed unmailed. A failure of either step is logged and the other still runs. A bad setting is one warning and the host never ticks | `PRICE_ALERTS_ENABLED` (default on) |
 
 ### 0.2 Event-triggered jobs
 

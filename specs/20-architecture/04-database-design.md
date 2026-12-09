@@ -1043,6 +1043,8 @@ The six `CHECK`s of `market.day_ahead_feed_run` (as built):
 
 Migration 40 also widens the alert-kind `CHECK` on `metering.operational_alert` to seven kinds (`DAY_AHEAD_PRICES_MISSING` is the seventh). No `CHECK` is added to `market.day_ahead_price.source`, and no index on `updated_at`.
 
+⚠ **Amended 2026-12-09 by [DEC-229] (migration 72):** the kind `CHECK` now lists ten kinds (adding `FORWARD_PRICES_MISSING`, `FORWARD_PRICES_LOW_LIQUIDITY`, `FORWARD_SETTLEMENT_MISSING`); `metering.operational_alert` gains `mailed_at` and `recovery_mailed_at` (`timestamptz null`, backfilled from `raised_at` and `resolved_at`); and `employee.employee` gains `receives_price_alert_mail` (`boolean NOT NULL DEFAULT false`, set true for active admins, column grants as migration 33).
+
 ```sql
 
 -- The customer never sees a raw Montel quote  [DEC-80], [F04-R17]. Every customer-facing indication

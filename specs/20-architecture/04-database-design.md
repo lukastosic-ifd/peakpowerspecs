@@ -1045,6 +1045,66 @@ Migration 40 also widens the alert-kind `CHECK` on `metering.operational_alert` 
 
 ⚠ **Amended 2026-12-09 by [DEC-229] (migration 72):** the kind `CHECK` now lists ten kinds (adding `FORWARD_PRICES_MISSING`, `FORWARD_PRICES_LOW_LIQUIDITY`, `FORWARD_SETTLEMENT_MISSING`); `metering.operational_alert` gains `mailed_at` and `recovery_mailed_at` (`timestamptz null`, backfilled from `raised_at` and `resolved_at`); and `employee.employee` gains `receives_price_alert_mail` (`boolean NOT NULL DEFAULT false`, set true for active admins, column grants as migration 33).
 
+⚠ **Amended 2026-12-10 by [DEC-231] (migration 73):** two tables record what the forward-price poll did, so the back office can see inside the Worker. Schema only: nothing reads or writes a price, alert, trade or ledger row.
+
+```sql
+CREATE TABLE market.forward_price_feed_run (
+    id                    uuid                     NOT NULL,
+    started_at            timestamp with time zone NOT NULL,
+    finished_at           timestamp with time zone NOT NULL,
+    outcome               text                     NOT NULL,  -- POLLED | PROVIDER_FAILED
+    source                character varying(32)    NOT NULL,  -- EEX | SIMULATED
+    in_market_hours       boolean                  NOT NULL,
+    tick_interval_seconds integer                  NOT NULL,
+    products_total        integer                  NOT NULL,
+    priced_fresh          integer                  NOT NULL,
+    from_book             integer                  NOT NULL,
+    from_trade            integer                  NOT NULL,
+    from_last_close       integer                  NOT NULL,
+    from_one_side         integer                  NOT NULL,
+    from_cache            integer                  NOT NULL,
+    reused                integer                  NOT NULL,
+    unpriced              integer                  NOT NULL,
+    stored                integer                  NOT NULL,
+    rejected              integer                  NOT NULL,
+    failure_detail        character varying(500)   NULL,      -- redacted reasons, never an exception message
+    CONSTRAINT pk_forward_price_feed_run PRIMARY KEY (id)
+);
+CREATE INDEX ix_forward_price_feed_run_started_at ON market.forward_price_feed_run (started_at DESC);
+
+CREATE TABLE market.forward_price_feed_product (
+    product_code      character varying(32)    NOT NULL,
+    period_code       character varying(32)    NOT NULL,
+    period_start      date                     NOT NULL,
+    period_end        date                     NOT NULL,
+    last_result       text                     NOT NULL,  -- FRESH | REUSED | UNPRICED | CACHED
+    last_source       text                     NULL,      -- BOOK | TRADE | LAST_CLOSE | ONE_SIDED, of the last FRESH price
+    last_reason       character varying(200)   NULL,
+    short_code        character varying(32)    NULL,
+    maturity          character varying(32)    NULL,
+    last_fresh_at     timestamp with time zone NULL,
+    last_two_sided_at timestamp with time zone NULL,
+    last_bid          numeric(12,4)            NULL,
+    last_ask          numeric(12,4)            NULL,
+    last_price        numeric(12,4)            NULL,
+    observed_at       timestamp with time zone NULL,
+    updated_at        timestamp with time zone NOT NULL,
+    CONSTRAINT pk_forward_price_feed_product PRIMARY KEY (product_code)
+);
+```
+
+| Constraint | Rule |
+| --- | --- |
+| `ck_forward_price_feed_run_outcome` | `outcome IN ('POLLED','PROVIDER_FAILED')` |
+| `ck_forward_price_feed_run_failed_has_detail` | `outcome <> 'PROVIDER_FAILED' OR failure_detail IS NOT NULL` |
+| `ck_forward_price_feed_run_counts` | each of the eleven count columns `>= 0` |
+| `ck_forward_price_feed_run_times` | `finished_at >= started_at AND tick_interval_seconds > 0` |
+| `ck_forward_price_feed_product_result` | `last_result IN ('FRESH','REUSED','UNPRICED','CACHED')` |
+| `ck_forward_price_feed_product_source` | `last_source IS NULL OR last_source IN ('BOOK','TRADE','LAST_CLOSE','ONE_SIDED')` |
+| `ck_forward_price_feed_product_period` | `period_end > period_start` |
+
+**Grants.** `market`'s default privileges would give both roles SELECT the moment the tables exist, and the failure text is for staff, so each table is `REVOKE ALL FROM app_customer_role, app_employee_role` and then `GRANT SELECT TO app_employee_role` and nothing else. The Worker writes on the owner connection. No tenant column, so no RLS. The Worker prunes runs older than `ForwardPrices:RunRetentionDays` (7); the product table holds one row per product code and is never pruned.
+
 ```sql
 
 -- The customer never sees a raw Montel quote  [DEC-80], [F04-R17]. Every customer-facing indication

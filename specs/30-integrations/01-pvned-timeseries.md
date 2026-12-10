@@ -18,6 +18,9 @@ the *PVNED Timeseries Document Implementation Guide* v2.2, and the sample
 > the discrepancies found between the three (§9). Request the originals from PVNed and drop them in
 > `specs/pvned_docs/` if you want them alongside.
 
+
+⚠ **Amended 2026-12-10 by [DEC-230]: the real wire is JSON over Google Pub/Sub.** Kikker's ke-gvb-hourly receives PVNed's documents as JSON (`{"TimeSeriesDocument":{…}}`, the same element names as §3, `Pos`/`Qty` as strings, PT15M or PT60M) pushed from topic `hourly_tariff_gvb_topic_prod`. PeakPower takes the same topic through its own push subscription on `POST /webhooks/brp/PVNED/pubsub` (Google OIDC, not the shared-secret header), answers 204 and stores nothing for documents with no PeakPower EAN, and reads JSON into the same tree as the XML path, so §4 to §8 apply unchanged. The XML route stays for the generator and replays. Backfill: the Worker command `import-pvned` replays JSON Lines from Kikker's `pubsub_raw_data`.
+
 ---
 
 ## 1. Overview

@@ -869,7 +869,7 @@ CREATE INDEX ix_reading_start ON metering.interval_reading USING brin (interval_
 `delivery_date` is part of the primary key so it can be the partition key. `pos` is capped at 100 to
 match the XSD and the autumn DST day.
 
-⚠ **As built (found 2026-12-11, PX-156): no maintenance job creates partitions.** Migration `20260907162939_IngestionAndIntervalData` seeds a fixed window, 2025-01..2027-12, through `metering.ensure_interval_reading_partition(date)` (idempotent; it also enables RLS, adds both policies and the grants), and nothing calls it afterwards. A reading outside the window fails its processing job with `23514: no partition of relation "interval_reading" found for row`. That happened to the PVNed backfill's 2024 days [DEC-230], and it will happen to all live data from 2028-01-01. Until PX-156 lands, create missing months by hand with that function.
+⚠ **As built (found 2026-12-11, PX-156): no maintenance job creates partitions.** Migration `20260907162939_IngestionAndIntervalData` seeds a fixed window, 2025-01..2027-12, through `metering.ensure_interval_reading_partition(date)` (idempotent; it also enables RLS, adds both policies and the grants), and nothing calls it afterwards. A reading outside the window fails its processing job with `23514: no partition of relation "interval_reading" found for row`. That happened to the PVNed backfill's 2024 days on Staging (the VM) [DEC-230], and it will happen to all incoming data from 2028-01-01, on Staging and in any later environment. Until PX-156 lands, create missing months by hand with that function.
 
 #### 3.2.1 The BRP is a row, not a string — [DEC-69]
 

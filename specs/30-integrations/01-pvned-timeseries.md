@@ -18,6 +18,14 @@ the *PVNED Timeseries Document Implementation Guide* v2.2, and the sample
 > the discrepancies found between the three (§9). Request the originals from PVNed and drop them in
 > `specs/pvned_docs/` if you want them alongside.
 
+
+⚠ **Amended 2026-12-10 by [DEC-230]: the real wire is JSON over Google Pub/Sub.** Kikker's ke-gvb-hourly receives PVNed's documents as JSON (`{"TimeSeriesDocument":{…}}`, the same element names as §3, `Pos`/`Qty` as strings, PT15M or PT60M) pushed from topic `hourly_tariff_gvb_topic_prod`. PeakPower takes the same topic through its own push subscription on `POST /webhooks/brp/PVNED/pubsub` (Google OIDC, not the shared-secret header), answers 204 and stores nothing for documents with no PeakPower EAN, and reads JSON into the same tree as the XML path, so §4 to §8 apply unchanged. The XML route stays for the generator and replays. Backfill: the Worker command `import-pvned` replays JSON Lines from Kikker's `pubsub_raw_data`.
+
+⚠ **Live 2026-12-11 [DEC-230].** Kikker's Terraform added the subscription `SubscriptionPvnedPeakPowerSyncUsage_PROD` on `hourly_tariff_gvb_topic_prod` (PX-62, applied 2026-12-10 11:17 UTC). It pushes raw JSON (no wrapper) with an OIDC token signed as `sa-prod-peakpower-pvned-push@kikker.iam.gserviceaccount.com`, audience = the endpoint URL. Undelivered messages are kept 7 days, with no dead-letter topic. On the first day after the deploy, every push was authenticated (`refused` 0). What the first backfill (EAN 871692150000023682, 801 days, 2024-09-28 to 2026-12-09) taught:
+- **Attach the connection before importing, with *valid from* not in the future.** Until the EAN is a `customer.metering_point`, both the push route and `import-pvned` drop its documents as foreign; a push answered 204 is gone from Pub/Sub. A future *valid from* within 6 working days makes the connection a supplier-switch candidate [DEC-213], so it must not be used for a connection that is only being backfilled.
+- **Export from `pubsub_raw_data` in date ranges, newest version per day** (`MAX(id)` per `start_period`). Cloud SQL Studio truncates large results without saying how many rows were dropped: a one-shot export returned 1,457 of 6,845 rows. PVNed resends a day many times (up to 68 versions), so newest-per-day cuts the import by about 5x with the same end values.
+- **Interval partitions limit the dates.** `metering.interval_reading` only has the seeded 2025-01..2027-12 months, so documents dated earlier fail with `23514 no partition` and sit in Hangfire retries. On the VM, 2024-09..2024-12 were created by hand with `metering.ensure_interval_reading_partition`. The maintenance job the database design promises is not built: PX-156.
+
 ---
 
 ## 1. Overview

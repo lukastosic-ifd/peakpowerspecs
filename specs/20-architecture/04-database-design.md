@@ -869,6 +869,8 @@ CREATE INDEX ix_reading_start ON metering.interval_reading USING brin (interval_
 `delivery_date` is part of the primary key so it can be the partition key. `pos` is capped at 100 to
 match the XSD and the autumn DST day.
 
+⚠ **As built (found 2026-12-11, PX-156): no maintenance job creates partitions.** Migration `20260907162939_IngestionAndIntervalData` seeds a fixed window, 2025-01..2027-12, through `metering.ensure_interval_reading_partition(date)` (idempotent; it also enables RLS, adds both policies and the grants), and nothing calls it afterwards. A reading outside the window fails its processing job with `23514: no partition of relation "interval_reading" found for row`. That happened to the PVNed backfill's 2024 days [DEC-230], and it will happen to all live data from 2028-01-01. Until PX-156 lands, create missing months by hand with that function.
+
 #### 3.2.1 The BRP is a row, not a string — [DEC-69]
 
 **[DEC-21]** stands: the PoC ingests generated data in the PVNed format. What **[DEC-69]** adds is
@@ -2362,7 +2364,7 @@ an `UPDATE`'s new row, and on a `DELETE` it cannot express it at all.
   ([Solution structure](02-solution-structure.md) §4).
 - Forward-only. No down migrations in production.
 - Expand/contract for anything breaking: add, backfill, switch, remove — across separate releases. ⚠ **Set aside for the landing of [DEC-180]: one release, no second column and no compatibility window, as for [DEC-179]. §7.12.**
-- Partition creation is a maintenance job that creates the next three months ahead.
+- Partition creation is a maintenance job that creates the next three months ahead. ⚠ **Not built yet: the window is fixed at 2025-01..2027-12 (§3.2, PX-156).**
 - Every migration is tested against a restored production-shaped dataset before release.
 
 ### 7.1 ~~⚠ The surcharge unit migration — [DEC-35], [F09-R12]~~

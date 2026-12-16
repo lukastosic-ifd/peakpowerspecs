@@ -564,7 +564,7 @@ Both servers were named "the VM" before 2026-12-16; that VM is now **Staging**. 
 
 **Patching.** Both servers take security updates automatically (`unattended-upgrades`, which Debian does not install by default) and reboot by hand when a new kernel needs it (`/var/run/reboot-required`). Docker CE comes from Docker's own apt repository for each distribution (`download.docker.com/linux/ubuntu` on Staging, `.../linux/debian` on Production).
 
-**Firewall.** Ports 80 and 443 are open to everyone (80 only answers the certificate challenge and redirects to HTTPS). SSH (port 22) is open only to the owner's address and, on Production, to the Staging server, because the runners on Staging open the deploy connection. Docker publishes no other port to the internet (`deploy/docker-compose.vm.yaml`); the telemetry dashboard is reached through an SSH tunnel.
+**Firewall and SSH.** Docker publishes only ports 80 and 443 to the internet, on the proxy (80 only answers the certificate challenge and redirects to HTTPS); the APIs, the Worker and the telemetry dashboard listen on `127.0.0.1` only (`deploy/docker-compose.vm.yaml`), PostgreSQL publishes nothing, and the dashboard is reached through an SSH tunnel. ⚠ As of 2026-12-16 Production has **no host firewall and no IP allow-list** (owner's choice while setting it up), and SSH keeps Debian's defaults (password login allowed, root included). Deploys log in as the user `peakpower`, which has no password (key only) and is in the `docker` group, with an `authorized_keys` entry that forbids forwarding and terminals. The runners that deploy connect from Staging (`2.28.119.86`), so any later SSH allow-list must keep that address.
 
 ### 11.2 What is on each server
 

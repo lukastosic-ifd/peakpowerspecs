@@ -227,6 +227,8 @@ real data:
 
 ## 2. Environments
 
+⚠ **As built 2026-12-16 by [DEC-236]:** the proof of concept runs on two Hetzner Cloud servers, Staging and Production, with Docker Compose, not on Azure. What exists today, with the servers, host names, operating systems and how a release reaches each, is §11. The table below is the original Azure design.
+
 | Environment | Purpose | Data | Scale | Access |
 | --- | --- | --- | --- | --- |
 | **Local** | Development | Seeded, synthetic | Aspire on one machine, plus the sibling web checkout **[DEC-55]** | Developer |
@@ -538,6 +540,61 @@ Ranked, so the conversation starts in the right place:
 6. Redis, Key Vault, Static Web Apps, SendGrid, the private package feed — minor. Transactional
    volume is one invoice per customer per month plus offer notifications; SendGrid's cost here is a
    rounding error next to the DNS work behind it **[DEC-48]**, §5.1.
+
+## 11. As built: servers and environments — [DEC-235], [DEC-236]
+
+Added 2026-12-16 (PX-166, the Jira ticket for this record). Sections 1 to 9 are the original Azure design. This section is what actually runs. Update it in the same change whenever a server, host name, operating system or deploy step changes.
+
+### 11.1 The two servers
+
+| | **Staging** | **Production** |
+| --- | --- | --- |
+| Provider and type | Hetzner Cloud **CPX42** (8 shared AMD vCPU, 16 GB RAM, NVMe disk) | Hetzner Cloud **CPX42**, the same type |
+| Operating system | **Ubuntu Server 24.04 LTS** | **Debian** (current stable, 13 "trixie") |
+| Public IPv4 address | `2.28.119.86` | `94.130.229.248` |
+| Customer portal | `app.staging.peakpower.nl` | `app.peakpower.nl` |
+| Back office | `admin.staging.peakpower.nl` | `admin.peakpower.nl` |
+| Deploy | automatic, after every green push to `main` of either repository | by hand only, the *Deploy image* workflow behind the GitHub Environment `production` (required reviewer), with a tag that already ran on Staging |
+| Deploy login (SSH) | user `peakpower` (moved from `root` on 2026-12-16) | user `peakpower` |
+| Self-hosted GitHub Actions runners | yes, two (repository `github-self-hosted-runner`, Docker-in-Docker sidecar) | **none** |
+| Data | test data, Kikker's EANs (electricity connection numbers) for the PVNed feed trials | real customers only; starts with an empty database, nothing copied from Staging |
+
+Both servers were named "the VM" before 2026-12-16; that VM is now **Staging**. Never call Staging "Production".
+
+**Why Production runs Debian and Staging Ubuntu (owner's decision, 2026-12-16).** In November 2026 the kernel use-after-free bug CVE-2026-98432 (a flaw in the Linux IPv4 TCP code that could let an attacker run code in the kernel) stayed unpatched in Ubuntu 24.04 for about two weeks (reported 2026-11-05, fixed kernel 6.8.0-149 released 2026-11-19), and the Staging VM needed a hand-made firewall rule in between. The owner chose Debian for Production so kernel security fixes arrive faster through Debian's security team. Staging stays on Ubuntu because it already works and hosts the runners; the two operating systems run the same container images, so nothing in the application depends on the choice.
+
+**Patching.** Both servers take security updates automatically (`unattended-upgrades`, which Debian does not install by default) and reboot by hand when a new kernel needs it (`/var/run/reboot-required`). Docker CE comes from Docker's own apt repository for each distribution (`download.docker.com/linux/ubuntu` on Staging, `.../linux/debian` on Production).
+
+**Firewall and SSH.** Docker publishes only ports 80 and 443 to the internet, on the proxy (80 only answers the certificate challenge and redirects to HTTPS); the APIs, the Worker and the telemetry dashboard listen on `127.0.0.1` only (`deploy/docker-compose.vm.yaml`), PostgreSQL publishes nothing, and the dashboard is reached through an SSH tunnel. ⚠ As of 2026-12-16 Production has **no host firewall and no IP allow-list** (owner's choice while setting it up), and SSH keeps Debian's defaults (password login allowed, root included). The runners that deploy connect from Staging (`2.28.119.86`), so any later SSH allow-list must keep that address.
+
+**The deploy user (owner's decision 2026-12-16, both servers).** GitHub Actions logs in as `peakpower`, never as `root`: a user with no password (key only), in the `docker` group, whose `authorized_keys` entry for the deploy key forbids port, agent and X11 forwarding and terminals (`no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-pty`). Membership of `docker` is still equivalent to root on that machine, so the deploy key is guarded like a root key; what the user adds is a login that cannot open a terminal or tunnels. The operator keeps working as `root`: the real folders are in `peakpower`'s home, and root has symbolic links to them (`/root/peakpower -> /home/peakpower/peakpower`, `/root/peakpower-backups -> /home/peakpower/peakpower-backups`), so `cd ~/peakpower/deploy && docker compose ...` works the same for both users and drives the one Compose project `peakpower`. The link points from root to `peakpower` because `/root` is closed to other users (mode 700). Edit `.env` in place (it stays owned by `peakpower`, mode 600). The CI runners on Staging (`~/github-self-hosted-runner`) stay under `root`; they are not part of the deploy.
+
+### 11.2 What is on each server
+
+No source code. Only Docker, and one directory, `/home/peakpower/peakpower/deploy` (`~/peakpower/deploy` of the deploy user), holding:
+
+- `.env`: every secret and setting of that environment (its own database password, mail key, staff passwords, Let's Encrypt e-mail). Each environment has its own; Production's is also kept in the owner's password manager, because a restore cannot start without it.
+- The three compose files each deploy copies in: `docker-compose.yaml` (generated by Aspire), `docker-compose.vm.yaml` (nginx proxy with Let's Encrypt certificates, closed ports) and `docker-compose.images.yaml` (the GHCR image of each service).
+- `/home/peakpower/peakpower-backups`: the database and `.env` backup taken before every deploy (14 kept), plus on Production a nightly dump copied off the machine.
+
+The stack is the same on both: `postgres` (PostgreSQL 17.12), `migrator` (runs once and exits 0), `customer-api` (serves the customer portal), `employee-api` (serves the back office), `worker`, `proxy` (nginx), `compose-dashboard` (telemetry, loopback only).
+
+### 11.3 How a release reaches each server — [DEC-235]
+
+1. A push to `main` of `peakpower-platform` or `peakpower-web` runs the full test suite on the self-hosted runners.
+2. The deploy workflow builds the five images (migrator, customer-api, employee-api, worker, proxy) from both repositories and pushes them to GHCR (GitHub Container Registry) as `ghcr.io/peakpower-nl/peakpower-<service>:<platform commit, 12 characters>-<web commit, 12 characters>`. A tag is never rebuilt or moved.
+3. Staging is deployed with that tag over SSH: `deploy/vm-deploy.sh` takes a lock, pulls, backs up, starts and checks `/health` through the proxy for both host names.
+4. After the owner checks Staging, he runs *Deploy image* in `peakpower-platform` with environment `production` and the same tag; GitHub asks for his approval; the same script runs on Production. A rollback is the same workflow with an older tag (each backup's `manifest.txt` names the tag that ran before).
+
+GitHub secrets: neither server's SSH login is a repository secret (PX-171, 2026-12-17). The GitHub Environment `staging`, in both repositories (branch `main` only, no reviewer, so a merge still deploys by itself), holds `STAGING_DEPLOY_HOST`, `STAGING_DEPLOY_USER`, `STAGING_DEPLOY_SSH_KEY`, read by the automatic deploy, the *Deploy image* staging choice and *Seed demo data* (which therefore can only reach Staging). The one repository secret is `CROSS_REPO_READ_TOKEN` (read-only, to check out the other repository), because CI on every pull request needs it and runs in no environment. The Environment `production` holds `PRODUCTION_DEPLOY_HOST`, `PRODUCTION_DEPLOY_USER`, `PRODUCTION_DEPLOY_SSH_KEY`, named differently on purpose so a missing one stops the run instead of reaching Staging. Each GHCR package grants both repositories Write once, by hand, when it is first created.
+
+### 11.4 Integrations that differ per environment
+
+- **PVNed meter data (Pub/Sub push, [DEC-230]).** Kikker's topic `hourly_tariff_gvb_topic_prod` has one push subscription per PeakPower environment, both in Kikker's Terraform (repository `googlecloud-ke-terraform-prod`, module `gvb`), never created with `gcloud`: `SubscriptionPvnedPeakPowerSyncUsage_PROD` pushes to `https://app.peakpower.nl/webhooks/brp/PVNED/pubsub` (Production, created 2026-12-10 for the VM that is now Staging) and `SubscriptionPvnedPeakPowerStagingSyncUsage_PROD` pushes to `https://app.staging.peakpower.nl/webhooks/brp/PVNED/pubsub` (Staging, PX-165). Both are signed by the same Google service account; each environment's `BRP_PUBSUB_AUDIENCE` is its own URL. Undelivered pushes are retried for 7 days.
+- **EDSN supplier switch and move-out ([DEC-213], [DEC-220]).** On Staging they use Kikker's supplier EAN (8719328011804, Kikker's identity as energy supplier) and PVNed as balance responsible party. On Production they stay switched off until Production's EDSN endpoint and its supplier EAN are chosen, because there they move a real customer's supply.
+- **EEX forward prices (PX-168, the Jira ticket for this).** Only Production calls EEX (the European Energy Exchange market-data API), with the one API token; both servers polling with it made EEX answer HTTP 429 (too many requests). Staging runs `FORWARD_PRICES_PROVIDER=Relay`: its Worker copies Production's stored quotes, daily closes and settlements from three read-only routes on Production's employee API (`/api/v1/relay/forward-prices`, `/forward-daily-closes`, `/forward-settlements`) every poll, keeping their original observed times, so both servers show the same prices. The routes are protected by the shared secret `FORWARD_PRICES_RELAY_TOKEN` (set on both servers; no token = the routes answer 404), and Staging points at `FORWARD_PRICES_RELAY_BASE_URL=https://admin.peakpower.nl`. If Production cannot be reached, Staging's Data & feeds shows a provider failure and keeps the last copied prices. Live 2026-12-16.
+- **Deposit bank account (PX-169).** The IBAN and holder that customers transfer deposits to come from `DEPOSIT_ACCOUNT_IBAN` and `DEPOSIT_ACCOUNT_HOLDER` (customer API; the IBAN's check digits are validated). Production has PeakPower's real account; Staging sets the example account `NL91ABNA0417164300` (a textbook IBAN that belongs to no one) on purpose. With neither set, starting a deposit answers 503 `DEPOSIT_ACCOUNT_NOT_CONFIGURED` and customers see "Deposits by bank transfer are not available yet", never a made-up account. The wallet no longer says "test money", and neither portal says "Demo only" (PX-167). Live 2026-12-16.
+- **Seed data.** `SEED_DEMO_COMPANIES` is never set on Production (its logins share a password that is in the source); staff accounts there have their own passwords.
 
 ## 10. Open questions
 
